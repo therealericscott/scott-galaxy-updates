@@ -1,0 +1,22 @@
+﻿{
+    "product":  "Scott Galaxy",
+    "releaseType":  "launcher",
+    "launcherVersion":  "2.0.26",
+    "clientAssetRouting":  1,
+    "files":  [
+                  {
+                      "architecture":  "win-arm64",
+                      "name":  "ScottGalaxyBootstrap-ARM64.exe",
+                      "url":  "https://therealericscott.github.io/scott-galaxy-updates/launcher/2.0.26/ScottGalaxyBootstrap-ARM64.exe",
+                      "size":  36035547,
+                      "sha256":  "0690BF304C137FEA35FD0119502B559C579E17031DEB849FC06D0FABF6B465FB"
+                  },
+                  {
+                      "architecture":  "win-x64",
+                      "name":  "ScottGalaxyBootstrap-x64.exe",
+                      "url":  "https://therealericscott.github.io/scott-galaxy-updates/launcher/2.0.26/ScottGalaxyBootstrap-x64.exe",
+                      "size":  39100778,
+                      "sha256":  "D91E48540C1F55F065044DB66137648180850BE04EB75B4E9180007807F04B76"
+                  }
+              ]
+}
