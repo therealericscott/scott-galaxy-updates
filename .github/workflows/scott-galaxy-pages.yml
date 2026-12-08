@@ -1,0 +1,120 @@
+name: Scott Galaxy bounded Pages
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - '.github/workflows/scott-galaxy-pages.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: scott-galaxy-pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Read official update pointers without historical installer checkout
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            /launcher/latest.json
+          sparse-checkout-cone-mode: false
+      - name: Assemble bounded site, preserving manifest and payload bytes
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, re, shutil, subprocess
+          from pathlib import Path, PurePosixPath
+
+          def require(condition, message):
+              if not condition:
+                  raise SystemExit(message)
+
+          def read_json(path):
+              return json.loads(Path(path).read_text(encoding="utf-8-sig"))
+
+          def semver(value):
+              require(isinstance(value, str) and re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", value),
+                      "Invalid launcher version")
+              return tuple(map(int, value.split(".")))
+
+          current = read_json("launcher/latest.json")
+          version = current["latestVersion"]
+          version_key = semver(version)
+          require(current["manifest"] == f"launcher/{version}/manifest.json",
+                  "Launcher pointer mismatch")
+
+          tracked = subprocess.check_output(
+              ["git", "ls-tree", "-r", "--name-only", "-z", "HEAD"]
+          ).decode("utf-8").rstrip("\0").split("\0")
+          installer = re.compile(r"^launcher/([0-9]+\.[0-9]+\.[0-9]+)/[^/]+\.exe$", re.I)
+          versions = {m.group(1) for path in tracked if (m := installer.fullmatch(path))}
+          require(version in versions, "Current launcher installers not tracked")
+          keep = sorted((v for v in versions if semver(v) <= version_key),
+                        key=semver, reverse=True)[:8]
+          require(keep[0] == version, "Current launcher missing from retention")
+          patterns = ["/*", "!/launcher/*/*.exe"] + [f"/launcher/{v}/*.exe" for v in keep]
+          subprocess.run(["git", "sparse-checkout", "set", "--no-cone", "--stdin"],
+                         input="\n".join(patterns) + "\n", text=True, check=True)
+
+          site = Path("_site")
+          site.mkdir()
+          total = 0
+          excluded = 0
+          for relative in tracked:
+              if relative.startswith(".github/"):
+                  continue
+              match = installer.fullmatch(relative)
+              if match and match.group(1) not in keep:
+                  excluded += 1
+                  continue
+              source = Path(relative)
+              require(source.is_file() and not source.is_symlink(),
+                      f"Missing or unsafe source: {relative}")
+              total += source.stat().st_size
+              require(total <= 850_000_000, "Pages payload exceeds safe 850 MB ceiling")
+              destination = site / relative
+              destination.parent.mkdir(parents=True, exist_ok=True)
+              shutil.copyfile(source, destination)
+
+          for pointer in ("latest.json", "launcher/latest.json", "bootstrap/latest.json",
+                          "retail-foundation/latest.json"):
+              doc = read_json(site / pointer)
+              target = PurePosixPath(doc["manifest"])
+              require(not target.is_absolute() and ".." not in target.parts and
+                      (site / target).is_file(), f"Missing pointer target: {pointer}")
+
+          for retained in keep:
+              folder = site / "launcher" / retained
+              manifest = read_json(folder / "manifest.json")
+              require(manifest["launcherVersion"] == retained and len(manifest["files"]) == 2,
+                      f"Launcher manifest mismatch: {retained}")
+              for item in manifest["files"]:
+                  name = item["name"]
+                  require(Path(name).name == name, "Unsafe installer name")
+                  file = folder / name
+                  require(file.is_file() and file.stat().st_size == int(item["size"]) and
+                          hashlib.file_digest(file.open("rb"), "sha256").hexdigest() ==
+                          item["sha256"].lower(), f"Launcher installer mismatch: {file}")
+
+          print(f"SG_PAGES_BOUNDED_ARTIFACT=PASS BYTES={total} EXCLUDED_INSTALLERS={excluded}")
+          print("SG_PAGES_RETAINED_LAUNCHERS=" + ",".join(keep))
+          PY
+      - name: Upload bounded site
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - name: Deploy unchanged update endpoints
+        id: deployment
+        uses: actions/deploy-pages@v5
